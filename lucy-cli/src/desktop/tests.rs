@@ -3013,6 +3013,7 @@ fn structured_decisions_resolve_to_originals_and_keep_scope_and_conflicts() {
     let b = review("second", &new, vec![]).unwrap();
     let recall = || call(json!({"op":"decision-recall","query":"label colour"})).unwrap();
     assert_eq!(recall()["decisions"][0]["status"], "unresolved_accounts");
+    assert!(recall()["decisions"][0]["selected_account"].is_null());
     let latest = review(
         "corrected",
         &new,
@@ -3023,6 +3024,7 @@ fn structured_decisions_resolve_to_originals_and_keep_scope_and_conflicts() {
     assert_eq!(result["decisions"][0]["status"], "reviewed");
     let account = &result["decisions"][0]["accounts"][0];
     assert_eq!(account["id"], latest["id"]);
+    assert_eq!(result["decisions"][0]["selected_account"], latest["id"]);
     assert_eq!(account["citations"][0]["wording"], "Use the green label.");
     assert_eq!(account["citations"][0]["id"], new);
     assert!(account["citations"][0]["timestamp"].is_string());

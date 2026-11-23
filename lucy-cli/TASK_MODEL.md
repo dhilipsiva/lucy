@@ -254,6 +254,9 @@ Ask for a handoff in an active desktop adapter session. Use its actual source
 and session ID and the project directory. An ordinary wake does not select an
 open task.
 
+The `memory` commands use the matching desktop service on its local socket.
+The `self-model task` commands operate directly on the local store.
+
 ```sh
 lucy memory handoff --source codex --session "$session" --workspace "$project"
 ```

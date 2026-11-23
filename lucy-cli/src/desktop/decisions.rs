@@ -218,13 +218,15 @@ pub(super) fn recall(
                 "task":d.task,"supersedes":d.supersedes,"citations":citations}),
             );
         }
-        let status = if accounts.len() > 1 {
-            "unresolved_accounts"
+        let result = if accounts.len() > 1 {
+            json!({"topic":topic,"status":"unresolved_accounts","selected_account":null,
+                "finding":"Multiple current accounts remain. No recorded correction establishes a single decision.",
+                "accounts":accounts})
         } else {
-            "reviewed"
+            json!({"topic":topic,"status":"reviewed","selected_account":accounts.first().map(|a|&a["id"]),"accounts":accounts})
         };
         texts.push(search);
-        matches.push(json!({"topic":topic,"status":status,"accounts":accounts}));
+        matches.push(result);
     }
     let ranked = rank(query, &texts.iter().map(String::as_str).collect::<Vec<_>>());
     let mut ordered: Vec<_> = if query.is_empty() {

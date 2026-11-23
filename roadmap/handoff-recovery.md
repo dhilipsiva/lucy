@@ -32,3 +32,11 @@ recall hit, including excerpts that lack a role field. Count handoff freshness c
 the winning resumer's file probe in lookup totals. Keep the first run on record.
 The independent confirmation seed commitment, made before the run, is
 `06f391b8a6443ef8788e0e78c25d0907ed0d8a0d95098c61387b7a3c9bf51fba`.
+
+The confirmation returned the correct conflict and empty-workspace data, but
+the answering model chose an older account and requested more information,
+respectively. The CLI now states explicitly when no single account was selected
+and when no open task matches. A request for more evidence can use a second
+scoped status lookup on any case. The final independent seed commitment is
+`769e5bc64da409fea6fd6eae9f509bc9c187c4e4736a81f59cac91da4c1a81f8`.
+Report this run with any misses and preserve the two earlier results.

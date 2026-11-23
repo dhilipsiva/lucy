@@ -216,7 +216,8 @@ pub(crate) fn view(
         choices(&history, workspace, source)?
     };
     match ids.as_slice() {
-        [] => Ok(json!({"state":"none","choices":[]})),
+        [] => Ok(json!({"state":"none","choices":[], "next":{"kind":"none"},
+            "finding":"No unfinished task matches this source and workspace."})),
         [id] => describe(store, &history, workspace, history.task(id)?),
         _ => {
             let choices: Vec<_> = ids
@@ -226,7 +227,10 @@ pub(crate) fn view(
                     Ok(json!({"task":id,"title":t.definition.title}))
                 })
                 .collect::<Result<_>>()?;
-            Ok(json!({"state":"choose","choices":choices}))
+            Ok(
+                json!({"state":"choose","choices":choices,"next":{"kind":"choose_task"},
+                "finding":"Several unfinished tasks match. A selection is needed to continue."}),
+            )
         }
     }
 }
