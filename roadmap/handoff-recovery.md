@@ -22,3 +22,13 @@ Report the actual counts for all three arms. Claim a learning benefit only for
 this operation and only with more correct answers or fewer lookups at equal
 correctness. Fixtures exercise product behavior; this comparison does not
 activate the S6a task-adaptation policy.
+
+The first run used seed commitment
+`892d2a963224ca7d5e9bd585591cf698197709ce677f0cdbf80a7f31d742da21`.
+The model asked for more evidence on the ordinary wake. The harness stopped
+despite having another request available. For confirmation all arms can retrieve
+the actual session context on that request. Give the baseline every ordinary
+recall hit, including excerpts that lack a role field. Count handoff freshness checks and
+the winning resumer's file probe in lookup totals. Keep the first run on record.
+The independent confirmation seed commitment, made before the run, is
+`06f391b8a6443ef8788e0e78c25d0907ed0d8a0d95098c61387b7a3c9bf51fba`.
