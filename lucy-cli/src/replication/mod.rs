@@ -928,7 +928,9 @@ pub fn recall(root: &Path, query: &str, scope: Option<&str>) -> Result<Vec<Value
     let mut texts = Vec::new();
     for (source, (_, projection, legacy)) in sources.iter().enumerate() {
         for (target, payload) in legacy.as_ref().unwrap_or(&projection.active) {
-            if payload.get("source_bytes").is_some() {
+            if payload.get("source_bytes").is_some()
+                || payload["record"]["payload"].get("decision").is_some()
+            {
                 continue;
             }
             entries.push((source, target, payload));

@@ -41,6 +41,7 @@ Peer-to-peer, cross-agent, and model-agnostic.
   lucy self-model regroup preview|apply|revoke --stdin [--root DIR]
                                      review explicit legacy evidence for future forecasts
   lucy self-model task begin|run|check|finish|revise --stdin [--root DIR] [--workspace DIR]
+  lucy self-model task resume|release --source APP --session ID --workspace DIR --stdin
   lucy self-model task status|audit|events|facts [--root DIR]
   lucy self-model task policy|study-score --stdin [--root DIR]
   lucy self-model task study-info
@@ -62,6 +63,10 @@ Peer-to-peer, cross-agent, and model-agnostic.
   lucy service install|uninstall      explicitly enable/remove a Linux or macOS user service
   lucy memory prompt|record|recall|transcript --source APP --session ID
                                      shared app memory; --channel commentary|final|summary
+  lucy memory handoff --source APP --session ID [--workspace DIR] [--task ID]
+  lucy memory recall --decisions --source APP --session ID --text TOPIC [--task ID]
+  lucy memory record --decision TOPIC --channel summary --cite ID [--supersedes ID]
+                                     add --source APP --session ID --event EVENT --stdin
   lucy sleep --source APP --session ID
                                      end activation in one app conversation
   lucy providers list|models|configure|use|key

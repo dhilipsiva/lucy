@@ -256,6 +256,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Read-only migration of the legacy desktop archive. Never delete SQLite.
     pub fn migrate_sqlite(&self) -> Result<usize> {
         let path = self.root.join("conversations.sqlite3");
@@ -911,6 +915,7 @@ impl Store {
             .all()?
             .into_iter()
             .filter(|r| r.id() != exclude)
+            .filter(|r| r.payload.get("decision").is_none())
             .collect();
         let words = tokens(query);
         let mut lexical: Vec<_> = records

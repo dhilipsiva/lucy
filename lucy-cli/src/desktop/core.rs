@@ -5,7 +5,7 @@ use crate::store::{Store, digest};
 use crate::task_model;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -247,7 +247,13 @@ impl Service {
         text: &str,
         channel: &str,
     ) -> Result<Value> {
-        let (saved, embeds) = self.save_turn(source, session, event, role, text, channel)?;
+        let (saved, embeds) = self.save_turn(
+            source,
+            session,
+            event,
+            json!({"role":role,"text":text,"channel":channel}),
+            None,
+        )?;
         if embeds {
             self.refresh_index(true);
         }
@@ -260,19 +266,36 @@ impl Service {
         source: &str,
         session: &str,
         event: &str,
-        role: &str,
-        text: &str,
-        channel: &str,
+        mut payload: Value,
+        workspace: Option<&Path>,
     ) -> Result<(Value, bool)> {
         let _span = task_model::profile::span("prompt_remember");
         let store = self.memory()?;
-        let saved = store.message(json!({"id":record_id(source,session,event,role),
-            "source":source,"session":session,"role":role,"text":text,"channel":channel}))?;
+        let id = record_id(source, session, event, string(&payload, "role")?);
+        payload["id"] = json!(id);
+        payload["source"] = json!(source);
+        payload["session"] = json!(session);
+        if let Some(workspace) = workspace {
+            // Preserve exact retries of records captured before workspace attribution.
+            let origin = crate::store::conversation_origin(&payload)?;
+            if store
+                .get(&origin, &id)?
+                .is_none_or(|old| old.payload.get("workspace").is_some())
+            {
+                payload["workspace"] = json!(digest(workspace.as_os_str().as_encoded_bytes()));
+            }
+        }
+        let saved = store.message(payload)?;
         let embeds = store.embeds()?;
         drop(store);
+        self.note_saved(source, session, &saved)?;
+        Ok((saved, embeds))
+    }
+    fn note_saved(&self, source: &str, session: &str, saved: &Value) -> Result<()> {
+        let id = string(saved, "id")?;
         crate::continuity::observe(
             &self.root,
-            &format!("record:{}", saved["id"].as_str().unwrap_or(event)),
+            &format!("record:{id}"),
             &format!(
                 "session:{}",
                 digest(json!([source, session]).to_string().as_bytes())
@@ -280,9 +303,9 @@ impl Service {
             "record",
             saved["timestamp"].as_str(),
             json!({"source":source,"session":session}),
-            vec![saved["id"].as_str().unwrap_or(event).into()],
+            vec![id.into()],
         )?;
-        Ok((saved, embeds))
+        Ok(())
     }
     /// The person's words are saved even when another writer briefly holds the store. The
     /// index is left for the caller to refresh once this prompt's own search is done, so
@@ -293,10 +316,17 @@ impl Service {
         session: &str,
         event: &str,
         text: &str,
+        workspace: &Path,
     ) -> Result<(Value, bool)> {
         let mut retries = 2;
         loop {
-            match self.save_turn(source, session, event, "user", text, "user") {
+            match self.save_turn(
+                source,
+                session,
+                event,
+                json!({"role":"user","text":text,"channel":"user"}),
+                Some(workspace),
+            ) {
                 Err(error) if retries > 0 && error.starts_with("shared store is busy") => {
                     retries -= 1;
                 }
@@ -414,6 +444,7 @@ impl Service {
             .all()?
             .into_iter()
             .filter(|r| r.origin.starts_with("conversation:"))
+            .filter(|r| r.payload.get("decision").is_none())
             .filter(|r| {
                 let reviewed = |key: &str, value: &str| r.payload[key] == value;
                 reviewed("channel", "summary")
@@ -662,7 +693,8 @@ impl Service {
                 Err(_) => return Ok(json!({"active":false})),
             };
             // The person's words are saved before anything that can wait, fail or be refused.
-            let (saved, embeds) = self.remember_prompt(source, id, event, text)?;
+            let workspace = session.lock().map_err(err)?.workspace.clone();
+            let (saved, embeds) = self.remember_prompt(source, id, event, text, &workspace)?;
             // A new session refreshes peers in the background; no reply waits for a sync.
             let refresh = if starting && self.study_adaptation.is_none() {
                 if cfg!(test) {
@@ -856,22 +888,64 @@ impl Service {
                 }
                 self.respond(session.clone())
             }
-            "record" => {
+            "record" | "decision-record" => {
                 // Saving can wait on the store; the conversation is not held meanwhile, so
                 // `status` and every other conversation stay responsive.
-                let turn = json!(session.lock().map_err(err)?.turn);
+                let (turn, active) = {
+                    let s = session.lock().map_err(err)?;
+                    (json!(s.turn), s.workspace.clone())
+                };
                 if req.get("turn").is_some_and(|given| given != &turn) {
                     return Err("response belongs to an earlier turn".into());
                 }
-                self.remember(
-                    source,
-                    id,
-                    string(&req, "event")?,
-                    "assistant",
-                    string(&req, "text")?,
-                    req["channel"].as_str().unwrap_or("final"),
-                )?;
-                Ok(json!({"recorded":true}))
+                let event = string(&req, "event")?;
+                let (saved, embeds) = if op == "decision-record" {
+                    if self.study_adaptation.is_some() {
+                        return Err("decision memory is outside this trial".into());
+                    }
+                    let dir = super::decisions::workspace(&active, req["workspace"].as_str())?;
+                    let store = self.memory()?;
+                    let saved = super::decisions::record(
+                        &store,
+                        &active,
+                        &dir,
+                        &req,
+                        &record_id(source, id, event, "assistant"),
+                    )?;
+                    let embeds = store.embeds()?;
+                    drop(store);
+                    self.note_saved(source, id, &saved)?;
+                    (saved, embeds)
+                } else {
+                    self.save_turn(source,id,event,json!({"role":"assistant","channel":req["channel"].as_str().unwrap_or("final"),
+                        "text":string(&req,"text")?}),Some(&active))?
+                };
+                if embeds {
+                    self.refresh_index(true);
+                }
+                Ok(json!({"recorded":true,"id":saved["id"]}))
+            }
+            "handoff" | "decision-recall" => {
+                if self.study_adaptation.is_some() {
+                    return Err("handoff memory is outside this trial".into());
+                }
+                let active = session.lock().map_err(err)?.workspace.clone();
+                let dir = super::decisions::workspace(&active, req["workspace"].as_str())?;
+                let store = self.memory()?;
+                if op == "decision-recall" {
+                    return super::decisions::recall(&store, &dir, &req, dir == active);
+                }
+                let mut view =
+                    task_model::handoff::view(&store, &dir, source, req["task"].as_str())?;
+                if let Some(task) = view["task"].as_str() {
+                    let mut linked = req.clone();
+                    linked["task"] = json!(task);
+                    linked["query"] = json!("");
+                    view["decisions"] =
+                        super::decisions::recall(&store, &dir, &linked, false)?["decisions"]
+                            .clone();
+                }
+                Ok(view)
             }
             "sync" => crate::replication::sync_all(&self.root),
             "continuity-since" | "continuity-ack" => {

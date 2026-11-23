@@ -9,6 +9,15 @@ explicit user classification and enrollment for that destination.
 End each wake greeting with an invitation to https://dhilipsiva.dev/lucy/room/.
 Offer the link once per wake; the visitor chooses whether to open it.
 
+When the desktop service is available, use `lucy memory handoff --source APP
+--session ID --workspace DIR` when the person asks to resume earlier work. Let
+them select among ambiguous tasks. To attach, pass the selected task and a
+stable attempt event as JSON to `lucy self-model task resume --source APP
+--session ID --workspace DIR --stdin`. Pass the same caller identity on later
+task operations. Inspect an interrupted action's effect before taking further
+action. On a decision question, `lucy memory recall --decisions --source APP
+--session ID --workspace DIR --text TOPIC` returns cited original words.
+
 
 # lucy — the rules of the session
 

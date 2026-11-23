@@ -103,7 +103,7 @@ pub(crate) fn same_workspace(task: &Task, workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-fn path(root: &Path, name: &str) -> Result<PathBuf> {
+pub(super) fn path(root: &Path, name: &str) -> Result<PathBuf> {
     relative(name)?;
     #[cfg(unix)]
     {
@@ -439,6 +439,22 @@ fn source_paths(root: &Path, nibli: bool) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
+/// Inspect current effects without recording a check or certifying an interrupted command.
+pub(super) fn preview(
+    store: &Store,
+    workspace: &Path,
+    check: &Check,
+    remaining_ms: u64,
+) -> (Verdict, Evidence) {
+    let mut inspector = Inspector::new(workspace, remaining_ms);
+    let verdict = inspect(store, &mut inspector, check).unwrap_or_else(|reason| {
+        inspector.evidence.reason = reason;
+        inspector.evidence.replay_available = false;
+        Verdict::Inconclusive
+    });
+    (verdict, inspector.evidence)
+}
+
 fn inspect(store: &Store, inspector: &mut Inspector<'_>, check: &Check) -> Result<Verdict> {
     match check {
         Check::FileExists { path: name } => {
@@ -533,18 +549,10 @@ pub(crate) fn check_with_clock(
         .iter()
         .find(|c| c.id == criterion)
         .ok_or("unknown task criterion")?;
-    let mut inspector = Inspector::new(workspace, remaining);
-    let mut verdict = match inspect(store, &mut inspector, &criterion.check) {
-        Ok(verdict) => verdict,
-        Err(reason) => {
-            inspector.evidence.reason = reason;
-            inspector.evidence.replay_available = false;
-            Verdict::Inconclusive
-        }
-    };
+    let (mut verdict, mut evidence) = preview(store, workspace, &criterion.check, remaining);
     if clock.is_some_and(|c| c.remaining_ms() == 0) {
         verdict = Verdict::Inconclusive;
-        inspector.evidence.reason = "active_budget_exhausted".into();
+        evidence.reason = "active_budget_exhausted".into();
     }
     let criterion = criterion.id.clone();
     super::journal::append(
@@ -554,7 +562,7 @@ pub(crate) fn check_with_clock(
         Event::Checked {
             criterion,
             verdict,
-            evidence: inspector.evidence,
+            evidence,
             active_ms: started.elapsed().as_millis() as u64,
         },
     )
@@ -590,6 +598,9 @@ pub(crate) fn fresh(
         )
     }) {
         return false;
+    }
+    if evidence.records.is_empty() && evidence.missing_records.is_empty() {
+        return true;
     }
     let Ok(records) = store.all() else {
         return false;

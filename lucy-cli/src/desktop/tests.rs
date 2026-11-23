@@ -2987,3 +2987,66 @@ fn a_planted_filter_cannot_read_inside_a_list_protected_directory() {
     std::fs::set_permissions(repo.join("d"), std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(!shown.contains("PROBE"), "{shown}");
 }
+
+#[test]
+fn structured_decisions_resolve_to_originals_and_keep_scope_and_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("project");
+    let sibling = tmp.path().join("other");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    let service = Service::new(tmp.path().join("store"), None);
+    let client = json!({"source":"codex","session":"here"});
+    prompt(&service, &work, "codex", "here", "Lucy, wake");
+    let call = |r| service.dispatch(request(&client, r));
+    let msg = |event, words| {
+        call(json!({"op":"prompt","workspace":work,"event":event,"text":words})).unwrap();
+        core::record_id("codex", "here", event, "user")
+    };
+    let old = msg("one", "Use the blue label.");
+    let new = msg("two", "Use the green label.");
+    let review = |event: &str, cite: &str, corrections: Vec<&str>| {
+        call(json!({"op":"decision-record","event":event,
+        "topic":"label colour","channel":"summary","text":format!("Reviewed {event}"),"citations":[cite],"supersedes":corrections}))
+    };
+    let a = review("first", &old, vec![]).unwrap();
+    let b = review("second", &new, vec![]).unwrap();
+    let recall = || call(json!({"op":"decision-recall","query":"label colour"})).unwrap();
+    assert_eq!(recall()["decisions"][0]["status"], "unresolved_accounts");
+    let latest = review(
+        "corrected",
+        &new,
+        vec![a["id"].as_str().unwrap(), b["id"].as_str().unwrap()],
+    )
+    .unwrap();
+    let result = recall();
+    assert_eq!(result["decisions"][0]["status"], "reviewed");
+    let account = &result["decisions"][0]["accounts"][0];
+    assert_eq!(account["id"], latest["id"]);
+    assert_eq!(account["citations"][0]["wording"], "Use the green label.");
+    assert_eq!(account["citations"][0]["id"], new);
+    assert!(account["citations"][0]["timestamp"].is_string());
+    assert!(review("without-source", "missing", vec![]).is_err());
+    assert!(
+        call(json!({"op":"decision-recall","query":"label colour","workspace":sibling})).is_err()
+    );
+    prompt(&service, &sibling, "codex", "other", "Lucy, wake");
+    let outside=service.dispatch(json!({"source":"codex","session":"other","op":"decision-recall","query":"label colour"})).unwrap();
+    assert_eq!(outside["decisions"], json!([]));
+    let wake = prompt(&service, &work, "codex", "fresh", "Lucy, wake");
+    assert!(
+        !wake["context"]
+            .as_str()
+            .unwrap()
+            .contains("Reviewed corrected")
+    );
+    assert!(
+        call(json!({"op":"recall","query":"Reviewed corrected"})).unwrap()["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["id"] != latest["id"])
+    );
+    call(json!({"op":"record","channel":"summary","event":"legacy","text":"Previous summary about label colour"})).unwrap();
+    assert_eq!(recall()["summaries"][0]["status"], "legacy_summary");
+}

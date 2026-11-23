@@ -4,6 +4,7 @@ pub mod actions;
 pub(crate) mod adapters;
 mod context;
 pub(crate) mod core;
+mod decisions;
 mod forecast;
 mod net;
 pub mod providers;
@@ -280,16 +281,29 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut options = BTreeMap::new();
     let mut positional = Vec::new();
     let mut files = Vec::new();
+    let mut citations = Vec::new();
+    let mut supersedes = Vec::new();
     let mut input = args.iter().skip(1);
     while let Some(arg) = input.next() {
         if arg == "--files" && command == "ui" {
             files.extend(input.map(PathBuf::from));
             break;
-        } else if matches!(arg.as_str(), "--stdin" | "--handoff-stdin") {
+        } else if matches!(arg.as_str(), "--cite" | "--supersedes") && command == "memory" {
+            let id = input
+                .next()
+                .ok_or_else(|| format!("{arg} requires a record ID"))?;
+            if arg == "--cite" {
+                citations.push(id);
+            } else {
+                supersedes.push(id);
+            }
+        } else if matches!(arg.as_str(), "--stdin" | "--handoff-stdin" | "--decisions") {
             options.insert(arg.as_str(), "true");
         } else if matches!(
             arg.as_str(),
             "--data"
+                | "--decision"
+                | "--task"
                 | "--workspace"
                 | "--source"
                 | "--session"
@@ -319,6 +333,17 @@ pub fn run(args: &[String]) -> Result<()> {
             .copied()
             .ok_or_else(|| format!("{name} is required"))
     };
+    let decision = options.contains_key("--decision");
+    let recall_decisions = options.contains_key("--decisions");
+    let op = positional.first().copied();
+    if (decision && !(command == "memory" && op == Some("record")))
+        || (recall_decisions && !(command == "memory" && op == Some("recall")))
+        || ((!citations.is_empty() || !supersedes.is_empty()) && !decision)
+        || (options.contains_key("--task")
+            && !(decision || recall_decisions || (command == "memory" && op == Some("handoff"))))
+    {
+        return Err("decision and task options require the corresponding memory operation".into());
+    }
     let root = options
         .get("--data")
         .map(PathBuf::from)
@@ -362,9 +387,22 @@ pub fn run(args: &[String]) -> Result<()> {
             } else {
                 *positional
                     .first()
-                    .ok_or("memory needs prompt, record, recall or transcript")?
+                    .ok_or("memory needs prompt, record, recall, handoff or transcript")?
+            };
+            let operation = if decision {
+                "decision-record"
+            } else if recall_decisions {
+                "decision-recall"
+            } else {
+                operation
             };
             let mut request = json!({"op":operation,"source":source,"session":session});
+            if let Some(task) = options.get("--task") {
+                request["task"] = json!(task);
+            }
+            if let Some(dir) = options.get("--workspace") {
+                request["workspace"] = json!(dir);
+            }
             let mut text = options.get("--text").copied().unwrap_or("").to_owned();
             if options.contains_key("--stdin") {
                 if options.contains_key("--text") {
@@ -373,10 +411,17 @@ pub fn run(args: &[String]) -> Result<()> {
                 std::io::stdin().read_to_string(&mut text).map_err(err)?;
             }
             match operation {
-                "recall" => request["query"] = json!(text),
-                "prompt" | "record" => {
+                "recall" | "decision-recall" => request["query"] = json!(text),
+                "prompt" | "record" | "decision-record" => {
                     request["text"] = json!(text);
-                    request["workspace"] = json!(workspace);
+                    if operation == "prompt" {
+                        request["workspace"] = json!(workspace);
+                    }
+                    if decision {
+                        request["topic"] = json!(get("--decision")?);
+                        request["citations"] = json!(citations);
+                        request["supersedes"] = json!(supersedes);
+                    }
                     request["event"] = json!(
                         options
                             .get("--event")
@@ -390,7 +435,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     request["scope"] = json!(options.get("--scope"));
                     request["cursor"] = json!(options.get("--cursor"));
                 }
-                "transcript" | "sleep" | "sync" => {}
+                "transcript" | "sleep" | "sync" | "handoff" => {}
                 _ => return Err("unknown memory operation".into()),
             }
             println!("{}", call(request)?);

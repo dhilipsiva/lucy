@@ -2,8 +2,10 @@
 //! receipts carry evidence; neither a model's prose nor a lesson grants authority.
 mod checks;
 mod command;
+pub(crate) mod handoff;
 mod journal;
 pub(crate) mod profile;
+mod recovery_files;
 pub(crate) mod runtime;
 pub mod study;
 mod study_artifacts;
@@ -11,6 +13,7 @@ mod types;
 
 pub(crate) use checks::check_with_clock;
 pub(crate) use checks::inspect_inputs_scoped;
+pub(crate) use checks::workspace_digest;
 pub use checks::{check, inspect_inputs};
 pub use command::command;
 pub(crate) use journal::finish_with_clock;

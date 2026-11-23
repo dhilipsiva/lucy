@@ -13,9 +13,24 @@ struct Target {
 pub fn command(args: &[String], stdin: &str) -> Result<Value> {
     let op = args.first().map(String::as_str).unwrap_or("status");
     let (mut root, mut workspace, mut use_stdin) = (None, None, false);
+    let (mut source, mut session) = (None, None);
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--source" | "--session" => {
+                let option = &args[i];
+                i += 1;
+                let value = args
+                    .get(i)
+                    .filter(|s| bounded(s))
+                    .ok_or("missing caller identity")?
+                    .as_str();
+                if option == "--source" {
+                    source = Some(value)
+                } else {
+                    session = Some(value)
+                }
+            }
             "--root" | "--workspace" => {
                 let option = &args[i];
                 i += 1;
@@ -31,6 +46,11 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
         }
         i += 1;
     }
+    let caller = match (source, session) {
+        (Some(source), Some(session)) => Some((source, session)),
+        (None, None) => None,
+        _ => return Err("provide both --source and --session".into()),
+    };
     if op == "study-info" {
         #[cfg(unix)]
         return Ok(
@@ -51,11 +71,13 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
             | "check"
             | "finish"
             | "revise"
+            | "resume"
+            | "release"
             | "policy"
             | "study-score"
             | "study-trial"
     ) {
-        return Err("use task begin, run, check, finish, revise, status, audit, events, facts, policy, study-score or study-trial".into());
+        return Err("use task begin, run, check, finish, revise, resume, release, status, audit, events, facts, policy, study-score or study-trial".into());
     }
     if !matches!(op, "status" | "audit" | "events" | "facts") && !use_stdin {
         return Err("task operation requires --stdin JSON".into());
@@ -70,10 +92,21 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
         return study::score_command(&root, stdin);
     }
     if op == "run" {
-        return run(&root, &workspace, stdin);
+        return run(&root, &workspace, stdin, caller);
     }
     let store = Store::open(&root)?;
     match op {
+        "resume" | "release" => {
+            let (source, session) =
+                caller.ok_or("resume and release require --source and --session")?;
+            if op == "resume" {
+                let input = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
+                return handoff::resume(&store, &workspace, source, session, input);
+            }
+            let target: Target = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
+            handoff::scoped(&History::read(&store)?, &target.task, &workspace, source)?;
+            handoff::release(&store, &target.task, source, session)
+        }
         "begin" => {
             let definition: Definition = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
             Ok(json!(begin(&store, &workspace, definition, Observer::Cli)?))
@@ -86,7 +119,7 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
                 definition: Definition,
             }
             let input: Input = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
-            own(&store, &input.task)?;
+            own(&store, &input.task, caller)?;
             Ok(json!(revise(
                 &store,
                 &workspace,
@@ -103,7 +136,7 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
                 criterion: String,
             }
             let input: Input = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
-            own(&store, &input.task)?;
+            own(&store, &input.task, caller)?;
             Ok(json!(check(
                 &store,
                 &workspace,
@@ -120,7 +153,7 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
                 interrupted: bool,
             }
             let input: Input = serde_json::from_str(stdin).map_err(|e| e.to_string())?;
-            own(&store, &input.task)?;
+            own(&store, &input.task, caller)?;
             Ok(json!(finish(
                 &store,
                 &workspace,
@@ -150,14 +183,27 @@ pub fn command(args: &[String], stdin: &str) -> Result<Value> {
     }
 }
 
-fn own(store: &Store, task: &str) -> Result<()> {
-    if History::read(store)?.task(task)?.scope.observer != Observer::Cli {
+fn own(store: &Store, task: &str, caller: Option<(&str, &str)>) -> Result<()> {
+    let history = History::read(store)?;
+    let scope = &history.task(task)?.scope;
+    if scope.observer != Observer::Cli {
         return Err("CLI cannot resolve or execute a native task".into());
     }
-    Ok(())
+    if caller.is_some_and(|(source, _)| source != scope.source) {
+        return Err("no matching task".into());
+    }
+    if history.outcome(task).is_some() {
+        return Ok(());
+    }
+    handoff::guard(store, task, caller)
 }
 
-fn run(root: &std::path::Path, workspace: &std::path::Path, stdin: &str) -> Result<Value> {
+fn run(
+    root: &std::path::Path,
+    workspace: &std::path::Path,
+    stdin: &str,
+    caller: Option<(&str, &str)>,
+) -> Result<Value> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Input {
@@ -185,7 +231,7 @@ fn run(root: &std::path::Path, workspace: &std::path::Path, stdin: &str) -> Resu
         use std::time::Instant;
         let (action, remaining) = {
             let store = Store::open(root)?;
-            own(&store, &input.task)?;
+            own(&store, &input.task, caller)?;
             let history = History::read(&store)?;
             checks::same_workspace(history.task(&input.task)?, workspace)?;
             let remaining = history.available(&input.task)?;

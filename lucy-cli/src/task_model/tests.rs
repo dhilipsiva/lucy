@@ -25,6 +25,118 @@ fn file() -> Check {
         path: "output.txt".into(),
     }
 }
+
+#[test]
+fn handoff_filters_before_offering_choices_and_preserves_unknown_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("store")).unwrap();
+    let dir = tmp.path().join("work");
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let a = begin(&store, &dir, definition(file()), Observer::Cli).unwrap();
+    let foreign = begin(&store, &other, definition(file()), Observer::Cli).unwrap();
+    begin(&store, &dir, definition(file()), Observer::Native).unwrap();
+    assert!(handoff::view(&store, &dir, "test", Some(&foreign.id)).is_err());
+    assert_eq!(
+        handoff::view(&store, &dir, "elsewhere", None).unwrap()["state"],
+        "none"
+    );
+    std::fs::write(dir.join("output.txt"), "one").unwrap();
+    check(&store, &dir, &a.id, "output").unwrap();
+    let view = handoff::view(&store, &dir, "test", None).unwrap();
+    assert_eq!(view["last_verified"]["criterion"], "output");
+    assert_eq!(view["next"]["kind"], "finish");
+    std::fs::write(dir.join("output.txt"), "two").unwrap();
+    let stale = handoff::view(&store, &dir, "test", None).unwrap();
+    assert_eq!(stale["criteria"][0]["status"], "stale");
+    assert!(stale["last_verified"].is_null());
+    let b = begin(&store, &dir, definition(file()), Observer::Cli).unwrap();
+    assert_eq!(
+        handoff::view(&store, &dir, "test", None).unwrap()["choices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    reserve_action(&store, &a.id, "host_command", &json!({"argv":["write"]})).unwrap();
+    let load = |id: &str, session: &str| {
+        handoff::resume(
+            &store,
+            &dir,
+            "test",
+            session,
+            serde_json::from_value(json!({"task":id,"event":"same"})).unwrap(),
+        )
+    };
+    let r = load(&a.id, "owner").unwrap();
+    assert_eq!(r["next"]["execution_outcome"], "unknown");
+    assert_eq!(r["criteria"][0]["current_effect"]["verdict"], "success");
+    assert!(History::read(&store).unwrap().available(&a.id).is_err());
+    assert!(load(&a.id, "another").is_err());
+    assert!(handoff::guard(&store, &a.id, None).is_err());
+    assert!(handoff::guard(&store, &a.id, Some(("test", "another"))).is_err());
+    handoff::release(&store, &a.id, "test", "owner").unwrap();
+    assert!(handoff::guard(&store, &a.id, None).is_err());
+    assert!(handoff::guard(&store, &a.id, Some(("test", "owner"))).is_err());
+    assert_eq!(load(&a.id, "another").unwrap()["state"], "unresolved");
+    finish(&store, &dir, &b.id, true).unwrap();
+    assert_eq!(
+        handoff::view(&store, &dir, "test", Some(&b.id)).unwrap()["state"],
+        "finished"
+    );
+    assert!(load(&b.id, "owner").is_err());
+}
+
+#[test]
+fn repeated_attempts_share_one_observation_and_only_comparable_misses_change_inspection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("data")).unwrap();
+    let dir = tmp.path().join("work");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("moved.txt"), "receipt").unwrap();
+    let check = Check::FileSha256 {
+        path: "original.txt".into(),
+        sha256: digest(b"receipt"),
+    };
+    let task = begin(&store, &dir, definition(check), Observer::Cli).unwrap();
+    let run = |event: &str, model: &str| {
+        handoff::resume(
+            &store,
+            &dir,
+            "test",
+            "external",
+            serde_json::from_value(json!({"task":task.id,"event":event,
+            "model_identity":{"kind":"known","name":model,"revision":"fixed"}}))
+            .unwrap(),
+        )
+        .unwrap()["file_checks"][0]
+            .clone()
+    };
+    let a = run("first", "m1");
+    let retry = run("first", "m1");
+    assert_eq!(retry["outcome"], a["outcome"]);
+    assert_eq!(retry["retried_event"], true);
+    assert_eq!(run("second", "m1")["basis"], 1);
+    let learned = run("third", "m1");
+    assert_eq!(learned["basis"], 2);
+    assert_eq!(learned["matching_siblings"], json!(["moved.txt"]));
+    assert_eq!(learned["lookups"], 2);
+    assert_eq!(learned["current_verdict"], "inconclusive");
+    assert_eq!(run("other", "m2")["basis"], 0);
+    assert!(
+        History::read(&store)
+            .unwrap()
+            .latest_checks(&task.id)
+            .is_empty()
+    );
+    let frozen = History::read(&store)
+        .unwrap()
+        .task(&task.id)
+        .unwrap()
+        .clone();
+    assert_eq!(frozen, task);
+}
 fn outcome(entry: &Entry) -> Verdict {
     match entry.event {
         Event::Finished { verdict, .. } | Event::Checked { verdict, .. } => verdict,

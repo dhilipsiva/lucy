@@ -247,3 +247,57 @@ The combined report requires completion and Brier gates for both families on
 both models, a valid independent review, and explicit Dhilip adjudication. Human
 waiting is separate; the automated report always leaves `s6a_complete:false`.
 An incomplete/negative result is preserved without replacement or automatic retry.
+
+## Picking up an earlier task
+
+Ask for a handoff in an active desktop adapter session. Use its actual source
+and session ID and the project directory. An ordinary wake does not select an
+open task.
+
+```sh
+lucy memory handoff --source codex --session "$session" --workspace "$project"
+```
+
+The response identifies the latest still-verifiable criterion, its receipt and
+the next unmet criterion. Changed evidence is marked stale. Multiple open tasks
+produce a list of choices. Pass `--task ID` to select one or inspect a finished
+task. Linked decisions appear with their original citations. A missing command
+receipt leaves the execution outcome unknown even if a file now exists.
+
+To continue, pass `{"task":"TASK_ID","event":"ATTEMPT_ID"}` on stdin to
+`lucy self-model task resume --source codex --session "$session" --workspace
+"$project" --stdin`. Reuse the event for a retry. The existing task keeps its
+criteria, identity and budget. A machine-local attachment lasts 15 minutes and
+renews on task mutations. Pass the same source and session to subsequent
+`check`, `run`, `revise` and `finish` operations on the open task. Use the same
+flags with `task release` and `{"task":"TASK_ID"}` to hand it back. The current
+host supplies action permissions. A pending execution blocks another run.
+
+On explicit resume, a file probe forecasts readability and records an external
+observation for the original path and attempt. When known, pass the actual
+`model_identity` as `{"kind":"known","name":"MODEL","revision":"REVISION"}`.
+Missing model identity limits reuse to this session. Comparable misses can
+trigger a bounded parent-directory inspection. To request that inspection
+explicitly, retry the same event with `"inspect_parent":true`. A matching
+sibling is a lead. Acceptance still checks the frozen path. The grouped
+self-model reports the outcome, prior evidence count and inspection policy.
+
+## Recalling a reviewed decision
+
+Use the active adapter's source, session and project with these commands.
+
+```sh
+lucy memory recall --decisions --source codex --session "$session" --workspace "$project" --text "$topic"
+lucy memory record --source codex --session "$session" --workspace "$project" --event "$event" \
+  --channel summary --decision "$topic" --cite "$original_message_id" --stdin
+```
+
+A decision cites at least one original user turn from its recording session.
+Repeat `--cite` for more turns, add `--task ID` to link a task and use
+`--supersedes DECISION_ID` for each earlier account explicitly corrected on
+that topic and task. Recall returns the original words, capture time and
+conversation origin. Competing accounts stay visible until a reviewed
+correction resolves them. Older unlinked summaries carry their own label.
+A legacy summary without workspace attribution is available within its
+originating session. An explicitly scoped lookup checks the active workspace
+before ranking records.
