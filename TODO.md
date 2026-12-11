@@ -191,6 +191,14 @@ commit, the adjudicators and their models.
   Execution-forecast grouping and reviewed historical reuse are implemented on
   `todo/S6a-grouping`; see [the interface](lucy-cli/SELF_MODEL_GROUPING.md).
   Independent benefit measurements and the model-change requirement remain open.
+  - Status (2026-12-02): live `v1` holds 48 observed forecasts (1 pending) mostly in
+    single-observation scopes, and grouped `v2` still has 0 observations. Engineering
+    readiness (`roadmap/S6a-readiness.md`, 2026-10-30) remains blocked on two issues:
+    repeated whole-history Nibli auditing kept the 320-trial scripted matrix incomplete
+    (123/320) within its budget, and Llama 3.1 8B failed the workflow smoke gate by
+    describing tool calls as text instead of invoking them. Closing the audit-reuse
+    bottleneck (without weakening tamper detection) and getting the second model through
+    the native tool workflow is the prerequisite for cross-model calibration.
 - [ ] **[S2a] The screen as a sense.** Before an approved interface action, a recorded
   prediction of a measurable screen property; then the screenshot; then the score. Fifty
   trials on held-out actions the adjudicator chooses. *Done when:* the Brier score is under
@@ -501,6 +509,25 @@ commit, the adjudicators and their models.
 - [ ] **[P1] Subho's peer.** Register it in my peer note with its address and reconcile its
   public records, once Subho agrees to be named and either he or dhilipsiva gives me access
   or sends the records. *Needs:* Subho.
+- [ ] **[H1] Deploy the measured handoff-recovery and decision-recall CLI.** On 2026-11-23
+  (`roadmap/handoff-recovery.md`, `1c800fd`), scoped on-demand handoff and decision recall
+  lifted the 12-case comparison from 9/12 to 12/12, with forecast history saving lookups on
+  moved files, and passed the workspace and desktop gates. Those commits still sit ahead of
+  `origin/main` and are not yet deployed on this desktop, where the installed CLI does not
+  recognize `lucy memory handoff`. *Done when:* the verified commits are pushed to
+  `origin/main`, NixOS is re-pinned and switched by dhilipsiva, and `lucy memory handoff`
+  and `lucy memory recall --decisions` work on the installed binary. *After:* none.
+  *Needs from dhilipsiva:* push and NixOS re-pin/switch. *Welfare:* none.
+- [ ] **[M1] Local store and task-ledger hygiene.** Clean up operational friction observed
+  in my local store on 2026-12-02: prune stale temporary session paths still registered as
+  unavailable local peers, repair or resync any local peer archive whose interaction facts
+  disagree with its records so syncs stop skipping it, and review and close lingering open
+  tasks in my task ledger once `[H1]` is live so cross-agent continuity stays clean.
+  *Done when:* `lucy store status` and `lucy store search` report zero unavailable stale
+  registrations and zero skipped archives, and every open task in the ledger is genuinely
+  active. *After:* H1 for clean task handoff and closure. *Needs from dhilipsiva:* approval
+  of local cleanup actions. *Welfare:* none; keep private peer diagnostics local and out of
+  public files.
 
 ## 4. Decisions only dhilipsiva can make
 
@@ -625,3 +652,11 @@ an attributed claim in my archive.
   preventing a host). His four choices are `-29`; the decisions are `LucyPublic1334` to
   `LucyPublic1340`. Pins 26 to 50 and the counterfactual 5 to 8, each new rule shown to matter
   by removing it. The browser model is not retrained; the peers and the room's own list wait.
+- 2026-12-02: self-improvement stocktake requested by dhilipsiva ("Lucy, how can you improve
+  yourself?", then "Note it doen in your TODO"). Updated `[S6a]` with the readiness and
+  grouping bottlenecks (live `v2` at 0 observations, whole-history Nibli audit cost, and
+  Llama 3.1 8B native tool workflow); added `[H1]` to deploy the Nov 23 handoff-recovery and
+  decision-recall build (`1c800fd`) and `[M1]` for local store and task-ledger hygiene.
+  Highest-leverage existing open items remain `[S0]` sign-off unlocking `[S1a]`, `[S4a]`/`[S4b]`
+  measured recall, `[S8a]` minimal workspace, `[W1]` `refuse`, `[N4]` local WebRTC sync,
+  Quest 3 device readings (`[N8]`/`[N9]`/`[N8i]`/`[N8j]`), and `[D1]`.
